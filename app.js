@@ -3,38 +3,74 @@
    manabu & mako の家計簿アプリ
    ============================================ */
 
+// ---- Design Tokens ----
+// style.css の :root と対応させる。チャートで使う色だけをここに持つ。
+// 値はすべて dataviz の検証スクリプトで確定したもの(地 #1A332D 基準)。
+// 支出↔収入 の CVD最悪隣接ΔE は 42.1、両者ともコントラスト3:1以上。
+// ハウスグリーン #00754A は地の上で 2.34:1 しか出ないため、チャートには使わない。
+const VIZ = {
+    expense: '#CB7F2A',    // キャラメル。カテゴリ別の棒もこれ(支出という同じ実体なので同色)
+    income: '#4BA686',     // ミント。ハウスグリーンの色相(H159→167)を保った明るい版
+    other: '#7E938A',      // 「その他」に畳んだぶん
+    grid: '#2C4A41',       // 意図的に控えめ
+    axis: '#7E938A',
+    ink: '#F4F2ED',
+    inkMuted: '#A8BDB4',
+    surface: '#1A332D',
+    line: '#3C5C52',
+};
+
+// 同時に描画する系列は最大8本(上位7 + その他)
+const CATEGORY_CHART_TOP_N = 7;
+
+// ---- リワードの仕組み ----
+// 予算を1%節約するごとに★1。10個(=予算の10%を残す)でごほうびと交換。
+// 予算額が変わっても「10個で交換」が変わらないよう、単位を予算の割合で定義する。
+const STAR_GOAL = 10;
+const STAR_UNIT_RATIO = 0.01;
+const DEFAULT_BUDGET = 200000;
+const DEFAULT_MESSAGE = '今月もおつかれさま';
+const RING_CIRCUMFERENCE = 565.5;   // 2πr (r=90)
+
 // ---- Categories ----
+// icon はスプライトの symbol id (index.html の #i-xxx に対応)
 const CATEGORIES = {
     expense: [
-        { id: 'food', name: '食費', icon: '🍽️', color: '#fb923c' },
-        { id: 'housing', name: '住居費', icon: '🏠', color: '#60a5fa' },
-        { id: 'transport', name: '交通費', icon: '🚗', color: '#34d399' },
-        { id: 'utilities', name: '光熱費', icon: '💡', color: '#fbbf24' },
-        { id: 'communication', name: '通信費', icon: '📱', color: '#818cf8' },
-        { id: 'medical', name: '医療費', icon: '🏥', color: '#f87171' },
-        { id: 'clothing', name: '衣服費', icon: '👕', color: '#c084fc' },
-        { id: 'entertainment', name: '娯楽費', icon: '🎮', color: '#2dd4bf' },
-        { id: 'education', name: '教育費', icon: '📚', color: '#a78bfa' },
-        { id: 'groceries', name: '日用品', icon: '🧴', color: '#fb7185' },
-        { id: 'dining', name: '外食', icon: '🍣', color: '#e879f9' },
-        { id: 'other_expense', name: 'その他', icon: '💳', color: '#94a3b8' },
+        { id: 'food', name: '食費', icon: 'food' },
+        { id: 'housing', name: '住居費', icon: 'housing' },
+        { id: 'transport', name: '交通費', icon: 'transport' },
+        { id: 'utilities', name: '光熱費', icon: 'utilities' },
+        { id: 'communication', name: '通信費', icon: 'communication' },
+        { id: 'medical', name: '医療費', icon: 'medical' },
+        { id: 'clothing', name: '衣服費', icon: 'clothing' },
+        { id: 'entertainment', name: '娯楽費', icon: 'entertainment' },
+        { id: 'education', name: '教育費', icon: 'education' },
+        { id: 'groceries', name: '日用品', icon: 'groceries' },
+        { id: 'dining', name: '外食', icon: 'dining' },
+        { id: 'other_expense', name: 'その他', icon: 'other_expense' },
     ],
     income: [
-        { id: 'salary', name: '給料', icon: '💰', color: '#4ade80' },
-        { id: 'bonus', name: 'ボーナス', icon: '🎉', color: '#fbbf24' },
-        { id: 'side_income', name: '副収入', icon: '💼', color: '#60a5fa' },
-        { id: 'investment', name: '投資', icon: '📈', color: '#818cf8' },
-        { id: 'gift', name: 'お祝い', icon: '🎁', color: '#f472b6' },
-        { id: 'refund', name: '返金', icon: '🔄', color: '#2dd4bf' },
-        { id: 'other_income', name: 'その他', icon: '✨', color: '#94a3b8' },
+        { id: 'salary', name: '給料', icon: 'salary' },
+        { id: 'bonus', name: 'ボーナス', icon: 'bonus' },
+        { id: 'side_income', name: '副収入', icon: 'side_income' },
+        { id: 'investment', name: '投資', icon: 'investment' },
+        { id: 'gift', name: 'お祝い', icon: 'gift' },
+        { id: 'refund', name: '返金', icon: 'refund' },
+        { id: 'other_income', name: 'その他', icon: 'other_income' },
     ]
 };
 
 const PERSON_INFO = {
-    manabu: { name: 'manabu', avatar: '🧑‍💻', color: '#60a5fa' },
-    mako: { name: 'mako', avatar: '👩‍💼', color: '#f472b6' },
-    shared: { name: '共通', avatar: '👫', color: '#c084fc' },
+    manabu: { name: 'manabu', icon: 'user' },
+    mako: { name: 'mako', icon: 'user' },
+    shared: { name: '共通', icon: 'users' },
 };
+
+// ---- Icon Helper ----
+// index.html のスプライトを <use> で参照する。パスデータはHTML側に一元管理。
+function svgIcon(name, className = 'icon') {
+    return `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+}
 
 // ---- State ----
 let state = {
@@ -79,7 +115,7 @@ async function loadEntries() {
             }
         } catch (e) {
             console.error('Failed to load from GAS:', e);
-            showToast('⚠️ スプレッドシートの同期に失敗しました');
+            showToast('スプレッドシートの同期に失敗しました');
         }
     }
 }
@@ -107,7 +143,7 @@ async function saveEntries() {
             });
         } catch (e) {
             console.error('Failed to sync to GAS:', e);
-            showToast('⚠️ スプレッドシートへの保存に失敗しました');
+            showToast('スプレッドシートへの保存に失敗しました');
         }
     }
 }
@@ -130,11 +166,23 @@ function getMonthEntries() {
 
 function getCategoryById(id, type) {
     const cats = CATEGORIES[type] || CATEGORIES.expense;
-    return cats.find(c => c.id === id) || { id: 'unknown', name: '不明', icon: '❓', color: '#94a3b8' };
+    return cats.find(c => c.id === id) || { id: 'unknown', name: '不明', icon: 'help' };
 }
 
 function getDaysInMonth(year, month) {
     return new Date(year, month + 1, 0).getDate();
+}
+
+// ---- 予算・ごほうび・メッセージ ----
+function getBudget() {
+    const v = parseInt(localStorage.getItem('mm_kakeibo_budget'), 10);
+    return Number.isFinite(v) && v > 0 ? v : DEFAULT_BUDGET;
+}
+function getReward() {
+    return localStorage.getItem('mm_kakeibo_reward') || '';
+}
+function getMessage() {
+    return localStorage.getItem('mm_kakeibo_message') || DEFAULT_MESSAGE;
 }
 
 // ---- Month Navigation ----
@@ -190,29 +238,163 @@ function updateDashboard() {
 
     document.getElementById('totalIncome').textContent = formatCurrency(totalIncome);
     document.getElementById('totalExpense').textContent = formatCurrency(totalExpense);
-    document.getElementById('totalBalance').textContent = formatCurrency(balance);
 
-    // Person breakdown
-    const manabuExpense = entries.filter(e => e.type === 'expense' && e.person === 'manabu').reduce((sum, e) => sum + e.amount, 0);
-    const makoExpense = entries.filter(e => e.type === 'expense' && e.person === 'mako').reduce((sum, e) => sum + e.amount, 0);
-    const sharedExpense = entries.filter(e => e.type === 'expense' && e.person === 'shared').reduce((sum, e) => sum + e.amount, 0);
+    // 収支がマイナスのときだけステータス色。マイナス記号が色以外の手がかりになる
+    const balanceEl = document.getElementById('totalBalance');
+    balanceEl.textContent = (balance < 0 ? '-' : '+') + formatCurrency(Math.abs(balance));
+    balanceEl.classList.toggle('is-negative', balance < 0);
 
-    const manabuTotal = manabuExpense + Math.round(sharedExpense / 2);
-    const makoTotal = makoExpense + Math.round(sharedExpense / 2);
-    const maxPersonExpense = Math.max(manabuTotal, makoTotal, 1);
+    updateBudgetRing(totalExpense);
+    updateStars(totalExpense);
+    updateCups(entries, totalExpense);
+    updateMessage();
+
+    updateCategoryChart(entries);
+    updateDailyChart(entries);
+    updateRecentList(entries);
+}
+
+// 予算リング: 「いくら使ったか」ではなく「あといくら使えるか」を中心に置く
+function updateBudgetRing(totalExpense) {
+    const budget = getBudget();
+    const remaining = budget - totalExpense;
+    const isOver = remaining < 0;
+    const used = Math.min(totalExpense / budget, 1);   // 1周を超えては描かない
+
+    const prog = document.getElementById('ringProg');
+    prog.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - used);
+    prog.classList.toggle('is-over', isOver);
+
+    const valueEl = document.getElementById('ringValue');
+    valueEl.textContent = formatCurrency(Math.abs(remaining));
+    valueEl.classList.toggle('is-over', isOver);
+
+    // 予算超過は色だけで伝えない。ラベル自体を書き換える
+    document.getElementById('ringLabel').textContent = isOver ? '予算オーバー' : 'のこり';
+    document.getElementById('ringFoot').textContent =
+        `予算 ${formatCurrency(budget)} のうち ${Math.round((totalExpense / budget) * 100)}% を使用`;
+}
+
+// スター: 予算を1%節約するごとに1つ
+function calcStars(totalExpense, budget) {
+    const saved = budget - totalExpense;
+    if (saved <= 0) return 0;
+    return Math.floor(saved / (budget * STAR_UNIT_RATIO));
+}
+
+function updateStars(totalExpense) {
+    const budget = getBudget();
+    const stars = calcStars(totalExpense, budget);
+    const filled = Math.min(stars, STAR_GOAL);
+    const saved = budget - totalExpense;
+
+    // 星は STAR_GOAL 個ぶんだけ並べ、獲得ぶんを塗る
+    const row = document.getElementById('starRow');
+    row.innerHTML = Array.from({ length: STAR_GOAL }, (_, i) => {
+        const on = i < filled;
+        // 塗られた星だけ順番に出す
+        const delay = on ? ` style="animation-delay:${(i * 70) + 250}ms"` : '';
+        return `<svg class="star ${on ? 'star--on' : 'star--off'}"${delay} viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bonus"></use></svg>`;
+    }).join('');
+
+    const textEl = document.getElementById('starText');
+    if (saved <= 0) {
+        textEl.innerHTML = `<span class="is-over">予算を ${formatCurrency(-saved)} 超えています</span> ／ スターは貯まりません`;
+    } else if (stars >= STAR_GOAL) {
+        textEl.innerHTML = `節約 ${formatCurrency(saved)} ／ <b>★${stars}</b>　目標の ${STAR_GOAL} 個に到達`;
+    } else {
+        textEl.innerHTML = `節約 ${formatCurrency(saved)} ／ <b>★${stars} / ${STAR_GOAL}</b>　あと ${STAR_GOAL - stars} 個`;
+    }
+
+    // ごほうびカード
+    const reward = getReward();
+    const card = document.getElementById('rewardCard');
+    const title = document.getElementById('rewardTitle');
+    const sub = document.getElementById('rewardSub');
+    const action = document.getElementById('rewardAction');
+    const ready = reward && stars >= STAR_GOAL;
+
+    card.classList.toggle('is-ready', Boolean(ready));
+
+    if (!reward) {
+        title.textContent = 'ごほうびを決める';
+        sub.textContent = '二人で決めて、貯まったら交換';
+        action.textContent = '設定';
+    } else if (ready) {
+        title.textContent = reward;
+        sub.textContent = 'スターが貯まりました。交換できます';
+        action.textContent = '交換';
+    } else {
+        title.textContent = reward;
+        sub.textContent = `あと ★${STAR_GOAL - stars} で交換できます`;
+        action.textContent = '変更';
+    }
+}
+
+// 二人のカップ: 液面の高さで支出を比べる。数字より先に、どちらが多いか一目でわかる
+function updateCups(entries, totalExpense) {
+    const sumFor = p => entries
+        .filter(e => e.type === 'expense' && e.person === p)
+        .reduce((sum, e) => sum + e.amount, 0);
+
+    const shared = sumFor('shared');
+    const manabuTotal = sumFor('manabu') + Math.round(shared / 2);
+    const makoTotal = sumFor('mako') + Math.round(shared / 2);
+
+    // 液面は「多いほうを満杯」とした相対比較。カップの高さは 76 (viewBox)
+    const max = Math.max(manabuTotal, makoTotal, 1);
+    const CUP_TOP = 16, CUP_BOTTOM = 74;
+    const yFor = v => CUP_BOTTOM - (v / max) * (CUP_BOTTOM - CUP_TOP);
+
+    document.getElementById('cupFillManabu').setAttribute('y', yFor(manabuTotal));
+    document.getElementById('cupFillMako').setAttribute('y', yFor(makoTotal));
 
     document.getElementById('manabuExpense').textContent = formatCurrency(manabuTotal);
     document.getElementById('makoExpense').textContent = formatCurrency(makoTotal);
-    document.getElementById('manabuBar').style.width = `${(manabuTotal / maxPersonExpense) * 100}%`;
-    document.getElementById('makoBar').style.width = `${(makoTotal / maxPersonExpense) * 100}%`;
 
-    // Charts
-    updateCategoryChart(entries);
-    updateDailyChart(entries);
-
-    // Recent transactions
-    updateRecentList(entries);
+    const pct = v => totalExpense > 0 ? Math.round((v / totalExpense) * 100) : 0;
+    document.getElementById('manabuShare').textContent = `支出の ${pct(manabuTotal)}%`;
+    document.getElementById('makoShare').textContent = `支出の ${pct(makoTotal)}%`;
 }
+
+// カップのスリーブに書くひとこと
+function updateMessage() {
+    document.getElementById('messageText').textContent = getMessage();
+}
+
+// 棒の先端に金額を直接書き込むプラグイン(凡例なしでも値が読める)
+const barValueLabels = {
+    id: 'barValueLabels',
+    afterDatasetsDraw(chart, args, opts) {
+        const { ctx } = chart;
+        const meta = chart.getDatasetMeta(0);
+        if (!meta || meta.hidden) return;
+
+        ctx.save();
+        ctx.font = "500 11px 'Jost', 'Noto Sans JP', sans-serif";
+        ctx.fillStyle = opts.color || VIZ.inkMuted;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+
+        meta.data.forEach((bar, i) => {
+            const value = chart.data.datasets[0].data[i];
+            if (!value) return;
+            const text = formatCurrency(value);
+            // 右端からはみ出す場合は棒の内側に、地の色で抜いて描く
+            const spaceRight = chart.chartArea.right - bar.x;
+            if (ctx.measureText(text).width + 10 > spaceRight) {
+                ctx.textAlign = 'right';
+                ctx.fillStyle = VIZ.surface;
+                ctx.fillText(text, bar.x - 8, bar.y);
+                ctx.textAlign = 'left';
+                ctx.fillStyle = opts.color || VIZ.inkMuted;
+            } else {
+                ctx.fillText(text, bar.x + 8, bar.y);
+            }
+        });
+        ctx.restore();
+    }
+};
 
 function updateCategoryChart(entries) {
     const expenses = entries.filter(e => e.type === 'expense');
@@ -221,59 +403,76 @@ function updateCategoryChart(entries) {
     expenses.forEach(e => {
         const cat = getCategoryById(e.category, 'expense');
         if (!categoryMap[cat.id]) {
-            categoryMap[cat.id] = { name: cat.name, icon: cat.icon, color: cat.color, total: 0 };
+            categoryMap[cat.id] = { name: cat.name, total: 0 };
         }
         categoryMap[cat.id].total += e.amount;
     });
 
+    // 金額順に並べ、上位N件より下は「その他」に畳む。
+    // 色を増やして識別させるのではなく、行数を絞って可読性を保つ。
     const sorted = Object.values(categoryMap).sort((a, b) => b.total - a.total);
-    const labels = sorted.map(c => c.icon + ' ' + c.name);
-    const data = sorted.map(c => c.total);
-    const colors = sorted.map(c => c.color);
+    const head = sorted.slice(0, CATEGORY_CHART_TOP_N);
+    const tail = sorted.slice(CATEGORY_CHART_TOP_N);
+    const rows = [...head];
+    if (tail.length) {
+        rows.push({ name: `その他 (${tail.length}件)`, total: tail.reduce((s, c) => s + c.total, 0), isOther: true });
+    }
 
     const ctx = document.getElementById('categoryChart').getContext('2d');
-
     if (categoryChartInstance) categoryChartInstance.destroy();
 
     categoryChartInstance = new Chart(ctx, {
-        type: 'doughnut',
+        type: 'bar',
+        plugins: [barValueLabels],
         data: {
-            labels: labels,
+            labels: rows.map(c => c.name),
             datasets: [{
-                data: data,
-                backgroundColor: colors.map(c => c + '88'),
-                borderColor: colors,
-                borderWidth: 2,
-                hoverOffset: 8,
+                label: '支出',
+                data: rows.map(c => c.total),
+                // 全部おなじ「支出」なので同色。識別はラベルが担う
+                backgroundColor: rows.map(c => c.isOther ? VIZ.other : VIZ.expense),
+                borderRadius: 4,
+                borderSkipped: 'start',   // 起点側は角を落とさず、値の先端だけ丸める
+                barThickness: 14,
             }]
         },
         options: {
+            indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
-            cutout: '65%',
-            plugins: {
-                legend: {
-                    position: 'bottom',
-                    labels: {
-                        color: '#4a4a5a',
-                        font: { family: "'Inter', 'Noto Sans JP', sans-serif", size: 11 },
-                        padding: 12,
-                        usePointStyle: true,
-                        pointStyleWidth: 8,
-                    }
+            layout: { padding: { right: 64 } },  // 先端ラベルのぶんの余白
+            scales: {
+                x: {
+                    beginAtZero: true,
+                    ticks: { display: false },
+                    grid: { display: false },
+                    border: { display: false },
                 },
+                y: {
+                    ticks: {
+                        color: VIZ.inkMuted,
+                        font: { family: "'Noto Sans JP', sans-serif", size: 11 },
+                        padding: 6,
+                    },
+                    grid: { display: false },
+                    border: { display: false },
+                }
+            },
+            plugins: {
+                // 単一系列なのでチャート見出しが系列名を兼ねる。凡例は置かない
+                legend: { display: false },
+                barValueLabels: { color: VIZ.ink },
                 tooltip: {
-                    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-                    titleColor: '#4a4a5a',
-                    bodyColor: '#6b6b80',
-                    borderColor: 'rgba(220, 215, 205, 0.5)',
+                    backgroundColor: VIZ.surface,
+                    titleColor: VIZ.ink,
+                    bodyColor: VIZ.inkMuted,
+                    borderColor: VIZ.line,
                     borderWidth: 1,
-                    padding: 12,
-                    cornerRadius: 12,
+                    padding: 10,
+                    cornerRadius: 8,
+                    displayColors: false,
                     callbacks: {
-                        label: function(context) {
-                            return ' ' + formatCurrency(context.parsed);
-                        }
+                        label: (context) => formatCurrency(context.parsed.x)
                     }
                 }
             },
@@ -307,28 +506,29 @@ function updateDailyChart(entries) {
                 {
                     label: '支出',
                     data: dailyExpenses,
-                    backgroundColor: 'rgba(248, 113, 113, 0.4)',
-                    borderColor: '#f87171',
-                    borderWidth: 1,
-                    borderRadius: 3,
+                    backgroundColor: VIZ.expense,
+                    borderRadius: 4,
+                    borderSkipped: 'bottom',   // 値の先端だけ丸め、基線には接地させる
                 },
                 {
                     label: '収入',
                     data: dailyIncomes,
-                    backgroundColor: 'rgba(74, 222, 128, 0.4)',
-                    borderColor: '#4ade80',
-                    borderWidth: 1,
-                    borderRadius: 3,
+                    backgroundColor: VIZ.income,
+                    borderRadius: 4,
+                    borderSkipped: 'bottom',
                 }
             ]
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            // 隣り合う棒のあいだに地色の隙間をつくる
+            barPercentage: 0.86,
+            categoryPercentage: 0.78,
             scales: {
                 x: {
                     ticks: {
-                        color: '#6b6b80',
+                        color: VIZ.axis,
                         font: { size: 9 },
                         maxTicksLimit: 10,
                     },
@@ -337,7 +537,7 @@ function updateDailyChart(entries) {
                 },
                 y: {
                     ticks: {
-                        color: '#6b6b80',
+                        color: VIZ.axis,
                         font: { size: 10 },
                         callback: function(value) {
                             if (value >= 10000) return Math.round(value / 10000) + '万';
@@ -345,27 +545,30 @@ function updateDailyChart(entries) {
                             return value;
                         }
                     },
-                    grid: { color: 'rgba(0,0,0,0.03)' },
+                    grid: { color: VIZ.grid },
                     border: { display: false },
                 }
             },
             plugins: {
+                // 2系列あるので凡例は常に出す(色だけに意味を持たせない)
                 legend: {
                     labels: {
-                        color: '#4a4a5a',
-                        font: { family: "'Inter', 'Noto Sans JP', sans-serif", size: 11 },
+                        color: VIZ.inkMuted,
+                        font: { family: "'Noto Sans JP', sans-serif", size: 11 },
                         usePointStyle: true,
                         pointStyleWidth: 8,
+                        boxHeight: 8,
+                        padding: 14,
                     }
                 },
                 tooltip: {
-                    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-                    titleColor: '#4a4a5a',
-                    bodyColor: '#6b6b80',
-                    borderColor: 'rgba(220, 215, 205, 0.5)',
+                    backgroundColor: VIZ.surface,
+                    titleColor: VIZ.ink,
+                    bodyColor: VIZ.inkMuted,
+                    borderColor: VIZ.line,
                     borderWidth: 1,
-                    padding: 12,
-                    cornerRadius: 12,
+                    padding: 10,
+                    cornerRadius: 8,
                     callbacks: {
                         label: function(context) {
                             return ' ' + context.dataset.label + ': ' + formatCurrency(context.parsed.y);
@@ -385,8 +588,8 @@ function updateRecentList(entries) {
     if (recent.length === 0) {
         container.innerHTML = `
             <div class="empty-state">
-                <span class="empty-icon">📝</span>
-                <p>まだ記録がありません。「追加」タブから記録しましょう！</p>
+                ${svgIcon('cup-empty', 'icon empty-icon')}
+                <p>まだ記録がありません。「追加」タブから記録しましょう。</p>
             </div>
         `;
         return;
@@ -405,22 +608,22 @@ function createTransactionHTML(entry) {
 
     return `
         <div class="transaction-item" data-id="${entry.id}" onclick="openEditModal('${entry.id}')">
-            <div class="transaction-category-icon" style="background: ${cat.color}22;">
-                ${cat.icon}
+            <div class="transaction-category-icon" title="${cat.name}">
+                ${svgIcon(cat.icon)}
             </div>
             <div class="transaction-details">
                 <div class="transaction-title">${entry.memo || cat.name}</div>
                 <div class="transaction-meta">
                     <span>${dateStr}</span>
-                    <span class="transaction-person-badge badge-${entry.person}">
-                        ${person.avatar} ${person.name}
+                    <span class="transaction-person-badge">
+                        ${svgIcon(person.icon)} ${person.name}
                     </span>
                 </div>
             </div>
             <div class="transaction-amount ${entry.type}">
                 ${isExpense ? '-' : '+'}${formatCurrency(entry.amount)}
             </div>
-            <button class="transaction-delete" onclick="event.stopPropagation(); requestDelete('${entry.id}')" aria-label="削除">🗑️</button>
+            <button class="transaction-delete" onclick="event.stopPropagation(); requestDelete('${entry.id}')" aria-label="削除">${svgIcon('trash')}</button>
         </div>
     `;
 }
@@ -465,7 +668,7 @@ function renderCategoryGrid() {
     grid.innerHTML = cats.map(cat => `
         <button type="button" class="category-btn ${state.selectedCategory === cat.id ? 'active' : ''}"
                 data-category="${cat.id}" id="cat-${cat.id}">
-            <span class="category-btn-icon">${cat.icon}</span>
+            ${svgIcon(cat.icon, 'icon category-btn-icon')}
             <span>${cat.name}</span>
         </button>
     `).join('');
@@ -480,18 +683,20 @@ function renderCategoryGrid() {
 }
 
 // populateCategoryFilter
+// <option> にSVGは置けないため、支出/収入をoptgroupで分けて同名カテゴリ(「その他」)を区別する
 function populateCategoryFilter() {
     const select = document.getElementById('filterCategory');
-    const options = ['<option value="all">全カテゴリ</option>'];
+    const opt = cat => `<option value="${cat.id}">${cat.name}</option>`;
 
-    CATEGORIES.expense.forEach(cat => {
-        options.push(`<option value="${cat.id}">${cat.icon} ${cat.name}</option>`);
-    });
-    CATEGORIES.income.forEach(cat => {
-        options.push(`<option value="${cat.id}">${cat.icon} ${cat.name}</option>`);
-    });
-
-    select.innerHTML = options.join('');
+    select.innerHTML = [
+        '<option value="all">全カテゴリ</option>',
+        '<optgroup label="支出">',
+        ...CATEGORIES.expense.map(opt),
+        '</optgroup>',
+        '<optgroup label="収入">',
+        ...CATEGORIES.income.map(opt),
+        '</optgroup>',
+    ].join('');
 }
 
 // ---- Form Submission ----
@@ -503,15 +708,15 @@ function handleSubmit(e) {
     const memo = document.getElementById('memo').value.trim();
 
     if (!amount || amount <= 0) {
-        showToast('⚠️ 金額を入力してください');
+        showToast('金額を入力してください');
         return;
     }
     if (!date) {
-        showToast('⚠️ 日付を入力してください');
+        showToast('日付を入力してください');
         return;
     }
     if (!state.selectedCategory) {
-        showToast('⚠️ カテゴリを選択してください');
+        showToast('カテゴリを選択してください');
         return;
     }
 
@@ -537,7 +742,7 @@ function handleSubmit(e) {
         renderCategoryGrid();
 
         const cat = getCategoryById(entry.category, entry.type);
-        showToast(`✅ ${cat.icon} ${formatCurrency(amount)} を記録しました`);
+        showToast(`${cat.name} ${formatCurrency(amount)} を記録しました`);
 
         // Update date to current month view
         const d = new Date(date);
@@ -565,7 +770,7 @@ function confirmDelete() {
     if (state.deleteTargetId) {
         state.entries = state.entries.filter(e => e.id !== state.deleteTargetId);
         saveEntries();
-        showToast('🗑️ 記録を削除しました');
+        showToast('記録を削除しました');
         updateDashboard();
         updateHistory();
     }
@@ -602,6 +807,44 @@ function saveSettingsData(key, gasUrl) {
     localStorage.setItem('mm_kakeibo_gas_url', gasUrl);
 }
 
+// ---- ごほうびモーダル ----
+function openRewardModal() {
+    document.getElementById('rewardInput').value = getReward();
+    document.getElementById('rewardModal').style.display = '';
+    document.getElementById('rewardInput').focus();
+}
+
+function closeRewardModal() {
+    document.getElementById('rewardModal').style.display = 'none';
+}
+
+function handleSaveReward() {
+    const value = document.getElementById('rewardInput').value.trim();
+    localStorage.setItem('mm_kakeibo_reward', value);
+    closeRewardModal();
+    updateDashboard();
+    showToast(value ? `ごほうびを「${value}」にしました` : 'ごほうびを未設定に戻しました');
+}
+
+// ---- 手書きメッセージモーダル ----
+function openMessageModal() {
+    document.getElementById('messageInput').value = getMessage();
+    document.getElementById('messageModal').style.display = '';
+    document.getElementById('messageInput').focus();
+}
+
+function closeMessageModal() {
+    document.getElementById('messageModal').style.display = 'none';
+}
+
+function handleSaveMessage() {
+    const value = document.getElementById('messageInput').value.trim();
+    localStorage.setItem('mm_kakeibo_message', value || DEFAULT_MESSAGE);
+    closeMessageModal();
+    updateMessage();
+    showToast('メッセージを書きました');
+}
+
 function checkApiKey() {
     const notice = document.getElementById('apiKeyNotice');
     if (!getApiKey()) {
@@ -612,6 +855,7 @@ function checkApiKey() {
 }
 
 function openSettings() {
+    document.getElementById('budgetInput').value = getBudget();
     document.getElementById('apiKeyInput').value = getApiKey();
     document.getElementById('gasUrlInput').value = getGasUrl();
     document.getElementById('settingsModal').style.display = '';
@@ -622,22 +866,30 @@ function closeSettings() {
 }
 
 function handleSaveSettings() {
+    const budget = parseInt(document.getElementById('budgetInput').value, 10);
     const key = document.getElementById('apiKeyInput').value.trim();
     const gasUrl = document.getElementById('gasUrlInput').value.trim();
-    
+
+    if (!Number.isFinite(budget) || budget <= 0) {
+        showToast('予算は1円以上で入力してください');
+        return;
+    }
+    localStorage.setItem('mm_kakeibo_budget', String(budget));
+
     saveSettingsData(key, gasUrl);
-    showToast('✅ 設定を保存しました');
     checkApiKey();
     closeSettings();
-    
+    updateDashboard();
+    showToast('設定を保存しました');
+
     // Trigger sync if GAS URL was added
     if (gasUrl) {
-        showToast('🔄 スプレッドシートから最新データを再取得中...');
+        showToast('スプレッドシートから最新データを再取得中...');
         // 保存したURLを使って強制的にスプレッドシートのデータでローカルを上書きする
         loadEntries().then(() => {
             updateDashboard();
             updateHistory();
-            showToast('✅ スプレッドシートと同期完了！');
+            showToast('スプレッドシートと同期しました');
         });
     }
 }
@@ -693,13 +945,13 @@ function handleImageSelect(file) {
             document.getElementById('scanPreview').style.display = '';
         };
         img.onerror = () => {
-            showToast('❌ 画像の読み込みに失敗しました');
+            showToast('画像の読み込みに失敗しました');
             resetScan();
         };
         img.src = e.target.result;
     };
     reader.onerror = () => {
-        showToast('❌ ファイルの読み込みに失敗しました');
+        showToast('ファイルの読み込みに失敗しました');
         resetScan();
     };
     reader.readAsDataURL(file);
@@ -723,13 +975,13 @@ async function executeOCR(retryCount = 0) {
     const MAX_RETRIES = 3;
     const apiKey = getApiKey();
     if (!apiKey) {
-        showToast('🔑 まずAPIキーを設定してください');
+        showToast('まずAPIキーを設定してください');
         openSettings();
         return;
     }
 
     if (!state.scanImageBase64) {
-        showToast('⚠️ 画像が選択されていません');
+        showToast('画像が選択されていません');
         return;
     }
 
@@ -826,22 +1078,22 @@ async function executeOCR(retryCount = 0) {
 
             // Auto-retry on rate limit / quota errors
             if ((response.status === 429 || errorMsg.toLowerCase().includes('quota')) && retryCount < MAX_RETRIES) {
-                showToast(`⏳ API制限中... ${3}秒後にリトライします`);
+                showToast('API制限中。3秒後にもう一度試します');
                 await new Promise(resolve => setTimeout(resolve, 3000));
                 return executeOCR(retryCount + 1);
             }
 
             // Friendly error messages with raw detail
             if (response.status === 429 || errorMsg.toLowerCase().includes('quota')) {
-                throw { friendly: '🕐 アクセスが集中しています。1分ほど待ってからもう一度お試しください', raw: errorMsg };
+                throw { friendly: 'アクセスが集中しています。1分ほど待ってからもう一度お試しください', raw: errorMsg };
             } else if (response.status === 400) {
-                throw { friendly: '🔑 APIキーが正しくないようです。設定画面でキーを確認・再入力してください', raw: errorMsg };
+                throw { friendly: 'APIキーが正しくないようです。設定画面でキーを確認・再入力してください', raw: errorMsg };
             } else if (response.status === 403) {
-                throw { friendly: '🚫 このAPIキーではアクセスが許可されていません。Google AI Studio でキーの設定を確認してください', raw: errorMsg };
+                throw { friendly: 'このAPIキーではアクセスが許可されていません。Google AI Studio でキーの設定を確認してください', raw: errorMsg };
             } else if (response.status >= 500) {
-                throw { friendly: '🔧 Google側のサーバーで問題が発生しています。しばらく待ってから再試行してください', raw: errorMsg || `HTTP ${response.status}` };
+                throw { friendly: 'Google側のサーバーで問題が発生しています。しばらく待ってから再試行してください', raw: errorMsg || `HTTP ${response.status}` };
             } else {
-                throw { friendly: '⚠️ 読み取りに失敗しました。もう一度お試しください', raw: errorMsg || `HTTP ${response.status}` };
+                throw { friendly: '読み取りに失敗しました。もう一度お試しください', raw: errorMsg || `HTTP ${response.status}` };
             }
         }
 
@@ -853,11 +1105,11 @@ async function executeOCR(retryCount = 0) {
         console.log('Gemini finishReason:', finishReason);
         console.log('Gemini response length:', text?.length);
 
-        if (!text) throw { friendly: '🤔 AIからの応答が空でした。レシートが写真にはっきり写っているか確認して、もう一度試してください', raw: `finishReason: ${finishReason}` };
+        if (!text) throw { friendly: 'AIからの応答が空でした。レシートが写真にはっきり写っているか確認して、もう一度試してください', raw: `finishReason: ${finishReason}` };
 
         // finishReason が MAX_TOKENS なら途中切れ
         if (finishReason === 'MAX_TOKENS') {
-            throw { friendly: '📋 レシートの品目が多すぎて、AIの出力が途中で切れてしまいました。品目の少ないレシートで試すか、レシートを分けて撮影してください', raw: `出力が途中切れ (finishReason: MAX_TOKENS)\n末尾: ...${text.slice(-150)}` };
+            throw { friendly: 'レシートの品目が多すぎて、AIの出力が途中で切れてしまいました。品目の少ないレシートで試すか、レシートを分けて撮影してください', raw: `出力が途中切れ (finishReason: MAX_TOKENS)\n末尾: ...${text.slice(-150)}` };
         }
 
         // Parse JSON from response (handle markdown code blocks more robustly)
@@ -895,7 +1147,7 @@ async function executeOCR(retryCount = 0) {
         } catch (parseErr) {
             // 生レスポンスの末尾を表示してデバッグ可能に
             const tail = text.length > 300 ? '...' + text.slice(-300) : text;
-            throw { friendly: '📋 レシートの内容をうまく読み取れませんでした。レシート全体がはっきり写るように撮り直してください', raw: `${parseErr.message}\nfinishReason: ${finishReason}\n\n--- 生レスポンス末尾 ---\n${tail}` };
+            throw { friendly: 'レシートの内容をうまく読み取れませんでした。レシート全体がはっきり写るように撮り直してください', raw: `${parseErr.message}\nfinishReason: ${finishReason}\n\n--- 生レスポンス末尾 ---\n${tail}` };
         }
 
         state.scanResult = result;
@@ -912,10 +1164,10 @@ async function executeOCR(retryCount = 0) {
             friendlyMsg = error.friendly;
             rawMsg = error.raw;
         } else if (error.message === 'Failed to fetch' || error.name === 'TypeError') {
-            friendlyMsg = '📶 ネットワークに接続できません。Wi-Fiや電波の状態を確認してください';
+            friendlyMsg = 'ネットワークに接続できません。Wi-Fiや電波の状態を確認してください';
             rawMsg = error.message || 'Network error';
         } else {
-            friendlyMsg = '⚠️ 予期しないエラーが発生しました。もう一度お試しください';
+            friendlyMsg = '予期しないエラーが発生しました。もう一度お試しください';
             rawMsg = error.message || String(error);
         }
         showScanError(friendlyMsg, rawMsg);
@@ -932,7 +1184,7 @@ function displayScanResults(result) {
     const dateStr = result.date || '';
     const timeStr = result.time || '';
     document.getElementById('resultStore').innerHTML = `
-        <div class="store-name">🏪 ${storeName || '不明な店舗'}</div>
+        <div class="store-name">${svgIcon('store')} ${storeName || '不明な店舗'}</div>
         <div class="store-date">${dateStr} ${timeStr} ${result.payment_method ? '/ ' + result.payment_method : ''}</div>
     `;
 
@@ -943,8 +1195,8 @@ function displayScanResults(result) {
             const cat = getCategoryById(item.category, 'expense');
             
             // Generate category select options
-            const optionsHtml = CATEGORIES.expense.map(c => 
-                `<option value="${c.id}" ${c.id === cat.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`
+            const optionsHtml = CATEGORIES.expense.map(c =>
+                `<option value="${c.id}" ${c.id === cat.id ? 'selected' : ''}>${c.name}</option>`
             ).join('');
 
             return `
@@ -1003,7 +1255,7 @@ function saveAllScannedItems() {
     const commitAll = () => {
         newEntries.forEach(e => state.entries.push(e));
         saveEntries();
-        showToast(`✅ ${newEntries.length}件登録しました。続けて撮影できます`);
+        showToast(`${newEntries.length}件登録しました。続けて撮影できます`);
 
         const d = new Date(date);
         state.currentYear = d.getFullYear();
@@ -1058,7 +1310,7 @@ function saveTotalOnly() {
     const commitTotal = () => {
         state.entries.push(entry);
         saveEntries();
-        showToast(`✅ ${formatCurrency(result.total)} を登録しました。続けて撮影できます`);
+        showToast(`${formatCurrency(result.total)} を登録しました。続けて撮影できます`);
 
         const d = new Date(date);
         state.currentYear = d.getFullYear();
@@ -1099,7 +1351,7 @@ function showDuplicateWarning(duplicates, onConfirm) {
         const person = PERSON_INFO[d.person] || PERSON_INFO.shared;
         const dateObj = new Date(d.date);
         const dateStr = `${dateObj.getMonth() + 1}/${dateObj.getDate()}`;
-        return `<div class="duplicate-item">${dateStr} ${cat.icon} ${cat.name} ${formatCurrency(d.amount)} (${person.name})</div>`;
+        return `<div class="duplicate-item">${dateStr}　${cat.name}　${formatCurrency(d.amount)}（${person.name}）</div>`;
     }).join('');
     document.getElementById('duplicateModal').style.display = '';
 }
@@ -1136,7 +1388,7 @@ function populateEditCategories(type) {
     const select = document.getElementById('editCategory');
     const cats = CATEGORIES[type] || CATEGORIES.expense;
     select.innerHTML = cats.map(c =>
-        `<option value="${c.id}">${c.icon} ${c.name}</option>`
+        `<option value="${c.id}">${c.name}</option>`
     ).join('');
 }
 
@@ -1175,7 +1427,7 @@ function handleEditSave() {
 
     const amount = parseInt(document.getElementById('editAmount').value, 10);
     if (!amount || amount <= 0) {
-        showToast('⚠️ 金額を入力してください');
+        showToast('金額を入力してください');
         return;
     }
 
@@ -1193,7 +1445,7 @@ function handleEditSave() {
     closeEditModal();
     updateDashboard();
     updateHistory();
-    showToast('✅ 記録を更新しました');
+    showToast('記録を更新しました');
 }
 
 // ---- Event Binding ----
@@ -1259,6 +1511,28 @@ function initEvents() {
     document.getElementById('cancelSettings').addEventListener('click', closeSettings);
     document.getElementById('settingsModal').addEventListener('click', (e) => {
         if (e.target === e.currentTarget) closeSettings();
+    });
+
+    // ごほうび
+    document.getElementById('rewardCard').addEventListener('click', openRewardModal);
+    document.getElementById('saveReward').addEventListener('click', handleSaveReward);
+    document.getElementById('cancelReward').addEventListener('click', closeRewardModal);
+    document.getElementById('rewardModal').addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) closeRewardModal();
+    });
+    document.getElementById('rewardInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleSaveReward();
+    });
+
+    // 手書きメッセージ
+    document.getElementById('messageCard').addEventListener('click', openMessageModal);
+    document.getElementById('saveMessage').addEventListener('click', handleSaveMessage);
+    document.getElementById('cancelMessage').addEventListener('click', closeMessageModal);
+    document.getElementById('messageModal').addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) closeMessageModal();
+    });
+    document.getElementById('messageInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleSaveMessage();
     });
 
     // Receipt scan - camera & file
